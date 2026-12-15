@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0b0f14">
+  <meta name="description" content="Offline-fähiger Gym- und Trainingsplan-Tracker für dein Smartphone.">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="GymFlow">
+  <title>GymFlow – Dein Training. Dein Fortschritt.</title>
+  <link rel="manifest" href="./manifest.json">
+  <link rel="icon" href="./icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="./icons/icon-192.png">
+  <link rel="stylesheet" href="./styles.css">
+  <script src="./app.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Zum Inhalt springen</a>
+  <header class="app-header">
+    <div class="brand" aria-label="GymFlow"><span class="brand-mark" aria-hidden="true">GF</span><div><strong>GymFlow</strong><span>Train smarter.</span></div></div>
+    <span id="connection-status" class="status-pill" role="status">Online</span>
+  </header>
+
+  <main id="main-content" class="app-main">
+    <section id="view-workout" class="app-view" aria-labelledby="workout-title">
+      <div class="section-heading"><div><p class="eyebrow">Heute stärker</p><h1 id="workout-title">Workout</h1></div></div>
+      <div id="workout-content"></div>
+    </section>
+    <section id="view-plans" class="app-view" aria-labelledby="plans-title" hidden>
+      <div class="section-heading"><div><p class="eyebrow">Deine Routine</p><h1 id="plans-title">Pläne</h1></div><button id="add-plan" class="button button-primary button-small" type="button">+ Neuer Plan</button></div>
+      <div id="plans-content"></div>
+    </section>
+    <section id="view-history" class="app-view" aria-labelledby="history-title" hidden>
+      <div class="section-heading"><div><p class="eyebrow">Dranbleiben zahlt sich aus</p><h1 id="history-title">Verlauf & Export</h1></div></div>
+      <section class="panel transfer-panel" aria-labelledby="transfer-title">
+        <h2 id="transfer-title">Sichern & übertragen</h2><p>Pläne als TXT teilen oder alles inklusive Verlauf als JSON sichern.</p>
+        <div class="button-grid"><button id="export-all-txt" class="button button-secondary" type="button">Alle Pläne als TXT</button><button id="export-backup" class="button button-secondary" type="button">Vollbackup als JSON</button><button id="open-import" class="button button-primary" type="button">Pläne / Backup importieren</button></div>
+      </section>
+      <div class="subsection-heading"><h2>Letzte Einheiten</h2><span id="history-count" class="muted"></span></div>
+      <div id="history-content"></div>
+    </section>
+  </main>
+
+  <aside id="rest-timer" class="rest-timer" aria-label="Satzpause" hidden>
+    <div><span class="timer-label">Satzpause</span><strong id="timer-display">01:30</strong></div>
+    <div class="timer-actions"><button id="timer-add" class="icon-button" type="button" aria-label="30 Sekunden hinzufügen">+30s</button><button id="timer-stop" class="icon-button" type="button" aria-label="Pausentimer stoppen">✕</button></div>
+    <div id="timer-progress" class="timer-progress" aria-hidden="true"></div>
+  </aside>
+
+  <nav class="bottom-nav" aria-label="Hauptnavigation">
+    <button class="nav-item is-active" type="button" data-view="workout" aria-current="page"><span aria-hidden="true">●</span>Workout</button>
+    <button class="nav-item" type="button" data-view="plans"><span aria-hidden="true">▤</span>Pläne</button>
+    <button class="nav-item" type="button" data-view="history"><span aria-hidden="true">↗</span>Verlauf / Export</button>
+  </nav>
+
+  <dialog id="plan-dialog" class="app-dialog">
+    <form id="plan-form" method="dialog">
+      <div class="dialog-heading"><h2 id="plan-dialog-title">Neuer Plan</h2><button class="icon-button dialog-close" type="button" aria-label="Schließen">✕</button></div>
+      <input id="plan-id" type="hidden">
+      <label for="plan-name">Name des Plans</label><input id="plan-name" name="name" type="text" maxlength="80" autocomplete="off" placeholder="z. B. Push" required>
+      <div class="dialog-actions"><button class="button button-secondary dialog-close" type="button">Abbrechen</button><button class="button button-primary" type="submit">Plan speichern</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="exercise-dialog" class="app-dialog">
+    <form id="exercise-form" method="dialog">
+      <div class="dialog-heading"><h2 id="exercise-dialog-title">Übung hinzufügen</h2><button class="icon-button dialog-close" type="button" aria-label="Schließen">✕</button></div>
+      <input id="exercise-id" type="hidden"><input id="exercise-plan-id" type="hidden">
+      <div class="form-stack">
+        <div><label for="exercise-name">Übungsname *</label><input id="exercise-name" type="text" maxlength="100" placeholder="z. B. Bankdrücken" required></div>
+        <div class="form-row">
+          <div><label for="exercise-sets">Sätze *</label><input id="exercise-sets" type="number" min="1" max="20" step="1" value="3" required></div>
+          <div><label for="exercise-reps">Ziel-Reps *</label><input id="exercise-reps" type="text" maxlength="20" placeholder="10 oder 8-12" required></div>
+          <div><label for="exercise-weight">Startgewicht (kg)</label><input id="exercise-weight" type="number" min="0" max="2000" step="0.25" placeholder="Optional"></div>
+        </div>
+        <div><label for="exercise-note">Notiz</label><textarea id="exercise-note" rows="2" maxlength="500" placeholder="z. B. Langsam ablassen"></textarea></div>
+        <div><label for="exercise-media">Bild- oder GIF-Link</label><input id="exercise-media" type="url" inputmode="url" maxlength="2000" placeholder="https://…"><p class="field-hint">Direkter Link zu einem Bild oder GIF. Externe Medien benötigen online ggf. Internet.</p></div>
+        <div id="media-preview" class="media-preview" hidden><img id="media-preview-image" alt="Vorschau der Übungsausführung"><p id="media-preview-message" class="field-hint"></p></div>
+      </div>
+      <p id="exercise-form-error" class="form-error" role="alert"></p>
+      <div class="dialog-actions"><button class="button button-secondary dialog-close" type="button">Abbrechen</button><button class="button button-primary" type="submit">Übung speichern</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="import-dialog" class="app-dialog dialog-wide">
+    <form id="import-form" method="dialog">
+      <div class="dialog-heading"><h2>Importieren</h2><button class="icon-button dialog-close" type="button" aria-label="Schließen">✕</button></div>
+      <label for="import-file">TXT- oder JSON-Datei</label><input id="import-file" type="file" accept=".txt,.json,text/plain,application/json">
+      <label for="import-text">Oder Text einfügen</label><textarea id="import-text" rows="10" placeholder="Plan: Push…"></textarea>
+      <details class="format-help"><summary>Erwartetes TXT-Format anzeigen</summary><pre>Plan: Push
+
+Übung: Bankdrücken
+Sätze: 3
+Reps: 8-12
+Gewicht: 60
+Notiz: Langsam ablassen
+Bild: https://example.com/bank.gif
+
+Übung: Schulterdrücken
+Sätze: 3
+Reps: 10
+Gewicht: 40</pre><p>Auch englische Schlüssel (Plan/Exercise, Sets, Weight, Note, Image/URL) und Dezimalkommata werden akzeptiert. Leerzeilen und Zeilen mit # sind optional.</p></details>
+      <p class="field-hint">JSON akzeptiert ein Vollbackup, einen einzelnen Plan oder eine Liste von Plänen. Bereits vorhandene IDs werden als neue Kopien importiert.</p>
+      <div id="import-preview" class="import-preview" role="status"></div><p id="import-error" class="form-error" role="alert"></p>
+      <div class="dialog-actions"><button class="button button-secondary dialog-close" type="button">Abbrechen</button><button id="import-submit" class="button button-primary" type="submit">Import prüfen</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="finish-dialog" class="app-dialog">
+    <form id="finish-form" method="dialog">
+      <div class="dialog-heading"><h2>Workout abschließen?</h2></div><p id="finish-summary"></p>
+      <label class="check-label"><input id="carry-forward" type="checkbox" checked> Letzte Reps und Gewichte als neue Standardwerte übernehmen</label>
+      <p class="field-hint">Nur abgehakte Sätze werden dabei berücksichtigt. Der Verlauf speichert immer alle eingegebenen Ist-Werte inklusive Erledigt-Status.</p>
+      <div class="dialog-actions"><button class="button button-secondary dialog-close" type="button">Weiter trainieren</button><button class="button button-primary" type="submit">Speichern & beenden</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="confirm-dialog" class="app-dialog">
+    <form id="confirm-form" method="dialog"><h2 id="confirm-title">Aktion bestätigen</h2><p id="confirm-message"></p><div class="dialog-actions"><button class="button button-secondary" value="cancel" type="submit">Abbrechen</button><button class="button button-danger" value="confirm" type="submit">Löschen</button></div></form>
+  </dialog>
+  <div id="toast" class="toast" role="status" aria-live="polite" aria-atomic="true"></div>
+  <noscript><p class="noscript">GymFlow benötigt JavaScript, um Trainingsdaten lokal zu speichern.</p></noscript>
+</body>
+</html>
