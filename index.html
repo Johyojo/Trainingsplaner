@@ -5,13 +5,14 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#0b0f14">
   <meta name="description" content="Offline-fähiger Gym- und Trainingsplan-Tracker für dein Smartphone.">
+  <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="GymFlow">
   <title>GymFlow – Dein Training. Dein Fortschritt.</title>
   <link rel="manifest" href="./manifest.json">
   <link rel="icon" href="./icons/icon.svg" type="image/svg+xml">
-  <link rel="apple-touch-icon" href="./icons/icon-192.png">
+  <link rel="apple-touch-icon" href="./icons/icon-192.png" sizes="192x192">
   <link rel="stylesheet" href="./styles.css">
   <script src="./app.js" defer></script>
 </head>
@@ -19,10 +20,23 @@
   <a class="skip-link" href="#main-content">Zum Inhalt springen</a>
   <header class="app-header">
     <div class="brand" aria-label="GymFlow"><span class="brand-mark" aria-hidden="true">GF</span><div><strong>GymFlow</strong><span>Train smarter.</span></div></div>
-    <span id="connection-status" class="status-pill" role="status">Online</span>
+    <div class="header-actions">
+      <button id="install-app-button" class="button button-secondary button-small install-button" type="button" aria-label="GymFlow als App installieren" hidden>Installieren</button>
+      <span id="connection-status" class="status-pill" role="status">Online</span>
+    </div>
   </header>
 
   <main id="main-content" class="app-main">
+    <aside id="install-banner" class="panel install-banner" aria-label="App installieren" hidden>
+      <div class="install-banner-copy">
+        <strong>GymFlow als App installieren</strong>
+        <p>Direkt vom Startbildschirm starten – im Vollbild und offline nutzbar.</p>
+      </div>
+      <div class="install-banner-actions">
+        <button id="install-banner-action" class="button button-primary button-small" type="button">Installieren</button>
+        <button id="install-banner-dismiss" class="icon-button" type="button" aria-label="Installationshinweis ausblenden">✕</button>
+      </div>
+    </aside>
     <section id="view-workout" class="app-view" aria-labelledby="workout-title">
       <div class="section-heading"><div><p class="eyebrow">Heute stärker</p><h1 id="workout-title">Workout</h1></div></div>
       <div id="workout-content"></div>
@@ -118,6 +132,12 @@ Gewicht: 40</pre><p>Auch englische Schlüssel (Plan/Exercise, Sets, Weight, Note
 
   <dialog id="confirm-dialog" class="app-dialog">
     <form id="confirm-form" method="dialog"><h2 id="confirm-title">Aktion bestätigen</h2><p id="confirm-message"></p><div class="dialog-actions"><button class="button button-secondary" value="cancel" type="submit">Abbrechen</button><button class="button button-danger" value="confirm" type="submit">Löschen</button></div></form>
+  </dialog>
+
+  <dialog id="install-dialog" class="app-dialog">
+    <div class="dialog-heading"><h2 id="install-dialog-title">App auf dem Handy installieren</h2><button class="icon-button dialog-close" type="button" aria-label="Schließen">✕</button></div>
+    <div id="install-dialog-body" class="install-dialog-body"></div>
+    <div class="dialog-actions"><button class="button button-primary dialog-close" type="button">Verstanden</button></div>
   </dialog>
   <div id="toast" class="toast" role="status" aria-live="polite" aria-atomic="true"></div>
   <noscript><p class="noscript">GymFlow benötigt JavaScript, um Trainingsdaten lokal zu speichern.</p></noscript>

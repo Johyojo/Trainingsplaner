@@ -351,8 +351,20 @@
     };
   }
 
+  function detectInstallContext({ userAgent = '', maxTouchPoints = 0, isSecureContext = true, isStandalone = false, protocol = 'https:' } = {}) {
+    if (isStandalone) return { mode: 'installed', isIos: false, isInAppBrowser: false };
+    const ua = String(userAgent);
+    const isIos = /iPad|iPhone|iPod/i.test(ua) || (/Macintosh/i.test(ua) && Number(maxTouchPoints) > 1);
+    const isInAppBrowser = /\b(FBAN|FBAV|Instagram|WhatsApp|Line|MicroMessenger|Telegram|Snapchat|LinkedInApp)\b/i.test(ua)
+      || (/; wv\)/i.test(ua) && /Android/i.test(ua));
+    if (isInAppBrowser) return { mode: 'in-app', isIos, isInAppBrowser: true };
+    if (!isSecureContext || protocol === 'file:') return { mode: 'insecure', isIos, isInAppBrowser: false };
+    if (isIos) return { mode: 'ios', isIos: true, isInAppBrowser: false };
+    return { mode: 'browser', isIos: false, isInAppBrowser: false };
+  }
+
   function initApp(Core) {
-    const { makeId, toNumber, normalizeExercise, normalizePlan, createWorkout, workoutStats, applyCarryForward, parseImport, planToTxt, plansToTxt, createBackup } = Core;
+    const { makeId, toNumber, normalizeExercise, normalizePlan, createWorkout, workoutStats, applyCarryForward, parseImport, planToTxt, plansToTxt, createBackup, detectInstallContext: resolveInstallContext } = Core;
     const $ = (selector) => document.querySelector(selector);
     const $$ = (selector) => [...document.querySelectorAll(selector)];
     const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
@@ -871,15 +883,142 @@
     }
     window.addEventListener('online', updateConnection);
     window.addEventListener('offline', updateConnection);
-    window.addEventListener('load', () => {
-      if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
-        navigator.serviceWorker.register('./sw.js').catch(() => {
-          // The app remains functional; installation/offline support needs a secure context.
-        });
-      }
-    });
+    let deferredInstallPrompt = null;
+    let installBannerDismissed = false;
+    let swRegistrationState = 'pending';
 
-    render(); saveState(); updateConnection(); updateTimer();
+    function isStandaloneMode() {
+      return Boolean(
+        (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches)
+        || window.navigator.standalone === true
+      );
+    }
+
+    function updateInstallUi() {
+      const standalone = isStandaloneMode();
+      const button = $('#install-app-button');
+      const banner = $('#install-banner');
+      if (standalone) {
+        button.hidden = true;
+        banner.hidden = true;
+        return;
+      }
+      button.hidden = false;
+      button.classList.toggle('is-ready', Boolean(deferredInstallPrompt));
+      banner.hidden = !deferredInstallPrompt || installBannerDismissed;
+    }
+
+    function openInstallDialog() {
+      const ctx = resolveInstallContext({
+        userAgent: navigator.userAgent,
+        maxTouchPoints: navigator.maxTouchPoints || 0,
+        isSecureContext: typeof window.isSecureContext === 'boolean' ? window.isSecureContext : (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1'),
+        isStandalone: isStandaloneMode(),
+        protocol: location.protocol
+      });
+      const body = $('#install-dialog-body');
+      if (ctx.mode === 'insecure') {
+        body.innerHTML = `<div class="install-status-note">Aktuell über <strong>${escapeHtml(location.protocol)}</strong> geöffnet – Smartphone-Browser erlauben hier nur eine Verknüpfung, keine App-Installation.</div>
+          <p>Damit dein Handy-Browser eine echte App installiert (Vollbild, eigenes App-Symbol, Offline-Start), muss die Seite über <strong>HTTPS</strong> laufen:</p>
+          <ol class="install-steps">
+            <li>Seite kostenlos über <strong>GitHub Pages</strong> (oder Cloudflare / Netlify) per <strong>https://…</strong> öffnen.</li>
+            <li>Alternativ beim lokalen Entwickeln über einen HTTPS-Tunnel öffnen (nicht über <code>http://192.168…</code>).</li>
+            <li>Danach hier auf <strong>Installieren</strong> tippen.</li>
+          </ol>`;
+      } else if (ctx.mode === 'in-app') {
+        body.innerHTML = `<div class="install-status-note">Du nutzt gerade einen In-App-Browser (z. B. WhatsApp, Instagram oder Telegram).</div>
+          <p>Eingebettete Browser können keine App installieren.</p>
+          <ol class="install-steps">
+            <li>Tippe oben oder unten auf das Menü (<strong>⋮</strong> oder <strong>⋯</strong>).</li>
+            <li>Wähle <strong>„Im Browser öffnen“</strong> (${ctx.isIos ? 'Safari' : 'Chrome'}).</li>
+            <li>Tippe dort auf <strong>Installieren</strong>.</li>
+          </ol>`;
+      } else if (ctx.mode === 'ios') {
+        body.innerHTML = `<div class="install-status-note is-ok">iPhone / iPad erkannt – bereit für die Installation als App.</div>
+          <ol class="install-steps">
+            <li>Öffne die Seite in <strong>Safari</strong> (andere iOS-Browser unterstützen oft nur Lesezeichen).</li>
+            <li>Tippe auf das <strong>Teilen-Symbol</strong> (Viereck mit Pfeil nach oben).</li>
+            <li>Wähle <strong>„Zum Home-Bildschirm“</strong> und tippe auf <strong>„Hinzufügen“</strong>.</li>
+          </ol>
+          <p>Danach startet GymFlow über das eigene Symbol ohne Adressleiste.</p>`;
+      } else {
+        const swHint = swRegistrationState === 'ready'
+          ? '<div class="install-status-note is-ok">Offline-Service-Worker ist aktiv. Falls dein Browser den Dialog nicht automatisch anzeigt:</div>'
+          : '<div class="install-status-note">Browser-Installationsdialog wird noch vorbereitet – du kannst ihn direkt über das Menü starten:</div>';
+        body.innerHTML = `${swHint}
+          <ol class="install-steps">
+            <li>Tippe im Browser-Menü (<strong>⋮</strong>) auf <strong>„App installieren“</strong> bzw. <strong>„Zum Startbildschirm hinzufügen“ → „Installieren“</strong>.</li>
+            <li>Wähle dort <strong>„Installieren“</strong> (nicht „Verknüpfung erstellen“).</li>
+            <li>Falls nur „Verknüpfung erstellen“ erscheint: Seite einmal neu laden, kurz warten oder prüfen, ob GymFlow bereits installiert ist.</li>
+          </ol>`;
+      }
+      $('#install-dialog').showModal();
+    }
+
+    async function triggerInstall() {
+      if (deferredInstallPrompt) {
+        const promptEvent = deferredInstallPrompt;
+        deferredInstallPrompt = null;
+        updateInstallUi();
+        try {
+          await promptEvent.prompt();
+          const choice = await promptEvent.userChoice;
+          if (choice && choice.outcome === 'accepted') {
+            toast('Installation gestartet.');
+          }
+        } catch (_error) {
+          openInstallDialog();
+        }
+        return;
+      }
+      openInstallDialog();
+    }
+
+    $('#install-app-button').addEventListener('click', triggerInstall);
+    $('#install-banner-action').addEventListener('click', triggerInstall);
+    $('#install-banner-dismiss').addEventListener('click', () => {
+      installBannerDismissed = true;
+      updateInstallUi();
+    });
+    window.addEventListener('beforeinstallprompt', (event) => {
+      event.preventDefault();
+      deferredInstallPrompt = event;
+      updateInstallUi();
+    });
+    window.addEventListener('appinstalled', () => {
+      deferredInstallPrompt = null;
+      installBannerDismissed = true;
+      updateInstallUi();
+      toast('GymFlow wurde als App installiert.');
+    });
+    if (window.matchMedia) {
+      const displayQuery = window.matchMedia('(display-mode: standalone)');
+      if (typeof displayQuery.addEventListener === 'function') displayQuery.addEventListener('change', updateInstallUi);
+    }
+
+    function registerServiceWorker() {
+      if (!('serviceWorker' in navigator)) { swRegistrationState = 'unsupported'; return; }
+      if (!(window.isSecureContext || location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+        swRegistrationState = 'insecure';
+        return;
+      }
+      navigator.serviceWorker.register('./sw.js').then((registration) => {
+        swRegistrationState = registration.active ? 'ready' : 'registered';
+        if (registration.installing || registration.waiting) {
+          const worker = registration.installing || registration.waiting;
+          worker.addEventListener('statechange', () => {
+            if (worker.state === 'activated') { swRegistrationState = 'ready'; updateInstallUi(); }
+          });
+        }
+        updateInstallUi();
+      }).catch(() => {
+        swRegistrationState = 'failed';
+      });
+    }
+    if (document.readyState === 'complete') registerServiceWorker();
+    else window.addEventListener('load', registerServiceWorker);
+
+    render(); saveState(); updateConnection(); updateTimer(); updateInstallUi();
     if (state.activeWorkout && state.activeWorkout.rest) timerInterval = setInterval(updateTimer, 250);
   }
 
@@ -888,7 +1027,7 @@
     validMediaUrl, validReps, defaultReps, normalizeExercise, normalizePlan,
     sampleState, createWorkout, normalizeWorkout, workoutStats, applyCarryForward,
     parseTxt, planToTxt, plansToTxt, clonePlanForImport, parseJsonImport,
-    parseImport, createBackup, normalizeState
+    parseImport, createBackup, normalizeState, detectInstallContext
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = Core;
   if (typeof document !== 'undefined') initApp(Core);
