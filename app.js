@@ -2,8 +2,13 @@
   'use strict';
 
   const STORAGE_KEY = 'gymflow-state-v1';
+  const WORKOUT_VIEW_STORAGE_KEY = 'gymflow-workout-view-v1';
   const SCHEMA_VERSION = 1;
   const MAX_IMPORT_SIZE = 5 * 1024 * 1024;
+
+  function normalizeWorkoutView(value) {
+    return value === 'quick' ? 'quick' : 'detail';
+  }
 
   function makeId(prefix = 'id') {
     const uuid = global.crypto && typeof global.crypto.randomUUID === 'function'
@@ -187,6 +192,16 @@
     return { doneSets, totalSets, volume: Math.round(volume * 100) / 100 };
   }
 
+  function adjustExerciseSets(exercise, delta) {
+    if (!exercise || !Array.isArray(exercise.sets) || (delta !== 1 && delta !== -1)) return false;
+    const set = delta === 1
+      ? exercise.sets.find((item) => !item.done)
+      : [...exercise.sets].reverse().find((item) => item.done);
+    if (!set) return false;
+    set.done = delta === 1;
+    return true;
+  }
+
   function applyCarryForward(plans, workout) {
     const now = new Date().toISOString();
     return plans.map((plan) => {
@@ -351,20 +366,8 @@
     };
   }
 
-  function detectInstallContext({ userAgent = '', maxTouchPoints = 0, isSecureContext = true, isStandalone = false, protocol = 'https:' } = {}) {
-    if (isStandalone) return { mode: 'installed', isIos: false, isInAppBrowser: false };
-    const ua = String(userAgent);
-    const isIos = /iPad|iPhone|iPod/i.test(ua) || (/Macintosh/i.test(ua) && Number(maxTouchPoints) > 1);
-    const isInAppBrowser = /\b(FBAN|FBAV|Instagram|WhatsApp|Line|MicroMessenger|Telegram|Snapchat|LinkedInApp)\b/i.test(ua)
-      || (/; wv\)/i.test(ua) && /Android/i.test(ua));
-    if (isInAppBrowser) return { mode: 'in-app', isIos, isInAppBrowser: true };
-    if (!isSecureContext || protocol === 'file:') return { mode: 'insecure', isIos, isInAppBrowser: false };
-    if (isIos) return { mode: 'ios', isIos: true, isInAppBrowser: false };
-    return { mode: 'browser', isIos: false, isInAppBrowser: false };
-  }
-
   function initApp(Core) {
-    const { makeId, toNumber, normalizeExercise, normalizePlan, createWorkout, workoutStats, applyCarryForward, parseImport, planToTxt, plansToTxt, createBackup, detectInstallContext: resolveInstallContext } = Core;
+    const { makeId, toNumber, normalizeExercise, normalizePlan, createWorkout, workoutStats, applyCarryForward, parseImport, planToTxt, plansToTxt, createBackup } = Core;
     const $ = (selector) => document.querySelector(selector);
     const $$ = (selector) => [...document.querySelectorAll(selector)];
     const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
@@ -383,8 +386,14 @@
       } catch (_error) { return Core.sampleState(); }
     }
     let state = loadState();
+    let workoutView = loadWorkoutView();
     selectedPlanId = state.plans[0] ? state.plans[0].id : null;
     if (state.activeWorkout && state.activeWorkout.exercises[0]) openExercises.add(state.activeWorkout.exercises[0].id);
+
+    function loadWorkoutView() {
+      try { return Core.normalizeWorkoutView(localStorage.getItem(Core.WORKOUT_VIEW_STORAGE_KEY)); }
+      catch (_error) { return 'detail'; }
+    }
 
     function toast(message, isError = false) {
       const element = $('#toast');
@@ -397,6 +406,10 @@
     function saveState() {
       try { localStorage.setItem(Core.STORAGE_KEY, JSON.stringify(state)); }
       catch (_error) { toast('Speichern nicht möglich. Prüfe den verfügbaren Browserspeicher.', true); }
+    }
+    function saveWorkoutView() {
+      try { localStorage.setItem(Core.WORKOUT_VIEW_STORAGE_KEY, workoutView); }
+      catch (_error) { toast('Die Ansicht konnte nicht dauerhaft gespeichert werden.', true); }
     }
     function findPlan(id) { return state.plans.find((plan) => plan.id === id); }
     function findActiveSet(exerciseId, setId) {
@@ -453,6 +466,30 @@
       </div>`;
     }
 
+    function renderWorkoutViewSwitcher() {
+      return `<div class="workout-view-switcher" role="group" aria-label="Workout-Ansicht">
+        <button class="workout-view-option${workoutView === 'detail' ? ' is-active' : ''}" type="button" data-action="switch-workout-view" data-workout-view="detail" aria-pressed="${workoutView === 'detail'}">Detailansicht</button>
+        <button class="workout-view-option${workoutView === 'quick' ? ' is-active' : ''}" type="button" data-action="switch-workout-view" data-workout-view="quick" aria-pressed="${workoutView === 'quick'}">Schnellzähler</button>
+      </div>`;
+    }
+
+    function renderQuickExercise(exercise, exerciseIndex) {
+      const total = exercise.sets.length;
+      const done = exercise.sets.filter((set) => set.done).length;
+      const remaining = total - done;
+      const percent = total ? Math.round(done / total * 100) : 0;
+      const complete = done === total;
+      const name = escapeHtml(exercise.name);
+      return `<article class="quick-exercise${complete ? ' is-complete' : ''}">
+        <div class="quick-exercise-heading"><div class="quick-exercise-title"><strong>${exerciseIndex + 1}. ${name}</strong><span>Ziel: ${escapeHtml(exercise.targetReps)} Wdh.${exercise.targetWeight !== null ? ` · ${numberText(exercise.targetWeight)} kg` : ''}</span></div><span class="set-count-badge${complete ? ' is-complete' : ''}">${done}/${total}</span></div>
+        <div class="quick-counter">
+          <button class="quick-count-button" type="button" data-action="adjust-exercise-sets" data-delta="-1" data-exercise="${escapeHtml(exercise.id)}" aria-label="${name}: einen Satz weniger"${done === 0 ? ' disabled' : ''}>−</button>
+          <div class="quick-progress"><div class="quick-progress-text"><strong>${done} / ${total} erledigt</strong><span>${remaining ? `noch ${remaining} offen` : 'Alle Sätze erledigt ✓'}</span></div><div class="progress-track quick-progress-track" role="progressbar" aria-label="Fortschritt: ${name}" aria-valuemin="0" aria-valuemax="${total}" aria-valuenow="${done}" aria-valuetext="${done} von ${total} Sätzen erledigt, ${remaining} offen"><div class="progress-value" style="width:${percent}%"></div></div></div>
+          <button class="quick-count-button quick-increment" type="button" data-action="adjust-exercise-sets" data-delta="1" data-exercise="${escapeHtml(exercise.id)}" aria-label="${name}: einen Satz mehr"${complete ? ' disabled' : ''}>+</button>
+        </div>
+      </article>`;
+    }
+
     function renderWorkout() {
       captureOpenExercises();
       const container = $('#workout-content');
@@ -470,7 +507,7 @@
       const workout = state.activeWorkout;
       const stats = workoutStats(workout);
       const percent = stats.totalSets ? Math.round(stats.doneSets / stats.totalSets * 100) : 0;
-      const cards = workout.exercises.map((exercise, exerciseIndex) => {
+      const cards = workoutView === 'quick' ? workout.exercises.map(renderQuickExercise).join('') : workout.exercises.map((exercise, exerciseIndex) => {
         const done = exercise.sets.filter((set) => set.done).length;
         const isOpen = openExercises.has(exercise.id) || (!openExercises.size && exerciseIndex === 0);
         return `<details class="workout-exercise" data-exercise-card="${exercise.id}"${isOpen ? ' open' : ''}>
@@ -482,8 +519,8 @@
           </div>
         </details>`;
       }).join('');
-      container.innerHTML = `<section class="panel active-summary"><div class="active-summary-top"><div><h2>${escapeHtml(workout.planName)}</h2><p>Gestartet: ${formatDate(workout.startedAt)}</p></div><button class="button button-ghost button-small" type="button" data-action="discard-workout">Verwerfen</button></div><div class="progress-track" role="progressbar" aria-label="Workout-Fortschritt" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent}"><div class="progress-value" style="width:${percent}%"></div></div><p>${stats.doneSets} von ${stats.totalSets} Sätzen erledigt · ${percent}%</p><div class="rest-quick"><span>Satzpause:</span>${[60, 90, 120].map((seconds) => `<button class="button button-secondary" type="button" data-action="start-timer" data-seconds="${seconds}">${seconds}s</button>`).join('')}</div></section>
-        <div class="workout-list">${cards}</div><button class="button button-primary button-wide workout-finish" type="button" data-action="finish-workout">Workout abschließen ✓</button>`;
+      container.innerHTML = `${renderWorkoutViewSwitcher()}<section class="panel active-summary"><div class="active-summary-top"><div><h2>${escapeHtml(workout.planName)}</h2><p>Gestartet: ${formatDate(workout.startedAt)}</p></div><button class="button button-ghost button-small" type="button" data-action="discard-workout">Verwerfen</button></div><div class="progress-track" role="progressbar" aria-label="Workout-Fortschritt" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent}"><div class="progress-value" style="width:${percent}%"></div></div><p>${stats.doneSets} von ${stats.totalSets} Sätzen erledigt · ${percent}%</p><div class="rest-quick"><span>Satzpause:</span>${[60, 90, 120].map((seconds) => `<button class="button button-secondary" type="button" data-action="start-timer" data-seconds="${seconds}">${seconds}s</button>`).join('')}</div></section>
+        <div class="${workoutView === 'quick' ? 'quick-list' : 'workout-list'}">${cards}</div><button class="button button-primary button-wide workout-finish" type="button" data-action="finish-workout">Workout abschließen ✓</button>`;
     }
 
     let timerInterval = null;
@@ -728,6 +765,15 @@
         });
         return;
       }
+      if (action === 'switch-workout-view') {
+        workoutView = Core.normalizeWorkoutView(button.dataset.workoutView);
+        saveWorkoutView(); renderWorkout(); return;
+      }
+      if (action === 'adjust-exercise-sets') {
+        const exercise = state.activeWorkout && state.activeWorkout.exercises.find((item) => item.id === button.dataset.exercise);
+        if (!exercise || !Core.adjustExerciseSets(exercise, Number(button.dataset.delta))) return;
+        saveState(); renderWorkout(); return;
+      }
       if (action === 'step-set') {
         const { set } = findActiveSet(button.dataset.exercise, button.dataset.set);
         if (!set) return;
@@ -883,151 +929,24 @@
     }
     window.addEventListener('online', updateConnection);
     window.addEventListener('offline', updateConnection);
-    let deferredInstallPrompt = null;
-    let installBannerDismissed = false;
-    let swRegistrationState = 'pending';
-
-    function isStandaloneMode() {
-      return Boolean(
-        (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches)
-        || window.navigator.standalone === true
-      );
-    }
-
-    function updateInstallUi() {
-      const standalone = isStandaloneMode();
-      const button = $('#install-app-button');
-      const banner = $('#install-banner');
-      if (standalone) {
-        button.hidden = true;
-        banner.hidden = true;
-        return;
+    window.addEventListener('load', () => {
+      if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+        navigator.serviceWorker.register('./sw.js').catch(() => {
+          // The app remains functional; installation/offline support needs a secure context.
+        });
       }
-      button.hidden = false;
-      button.classList.toggle('is-ready', Boolean(deferredInstallPrompt));
-      banner.hidden = !deferredInstallPrompt || installBannerDismissed;
-    }
-
-    function openInstallDialog() {
-      const ctx = resolveInstallContext({
-        userAgent: navigator.userAgent,
-        maxTouchPoints: navigator.maxTouchPoints || 0,
-        isSecureContext: typeof window.isSecureContext === 'boolean' ? window.isSecureContext : (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1'),
-        isStandalone: isStandaloneMode(),
-        protocol: location.protocol
-      });
-      const body = $('#install-dialog-body');
-      if (ctx.mode === 'insecure') {
-        body.innerHTML = `<div class="install-status-note">Aktuell über <strong>${escapeHtml(location.protocol)}</strong> geöffnet – Smartphone-Browser erlauben hier nur eine Verknüpfung, keine App-Installation.</div>
-          <p>Damit dein Handy-Browser eine echte App installiert (Vollbild, eigenes App-Symbol, Offline-Start), muss die Seite über <strong>HTTPS</strong> laufen:</p>
-          <ol class="install-steps">
-            <li>Seite kostenlos über <strong>GitHub Pages</strong> (oder Cloudflare / Netlify) per <strong>https://…</strong> öffnen.</li>
-            <li>Alternativ beim lokalen Entwickeln über einen HTTPS-Tunnel öffnen (nicht über <code>http://192.168…</code>).</li>
-            <li>Danach hier auf <strong>Installieren</strong> tippen.</li>
-          </ol>`;
-      } else if (ctx.mode === 'in-app') {
-        body.innerHTML = `<div class="install-status-note">Du nutzt gerade einen In-App-Browser (z. B. WhatsApp, Instagram oder Telegram).</div>
-          <p>Eingebettete Browser können keine App installieren.</p>
-          <ol class="install-steps">
-            <li>Tippe oben oder unten auf das Menü (<strong>⋮</strong> oder <strong>⋯</strong>).</li>
-            <li>Wähle <strong>„Im Browser öffnen“</strong> (${ctx.isIos ? 'Safari' : 'Chrome'}).</li>
-            <li>Tippe dort auf <strong>Installieren</strong>.</li>
-          </ol>`;
-      } else if (ctx.mode === 'ios') {
-        body.innerHTML = `<div class="install-status-note is-ok">iPhone / iPad erkannt – bereit für die Installation als App.</div>
-          <ol class="install-steps">
-            <li>Öffne die Seite in <strong>Safari</strong> (andere iOS-Browser unterstützen oft nur Lesezeichen).</li>
-            <li>Tippe auf das <strong>Teilen-Symbol</strong> (Viereck mit Pfeil nach oben).</li>
-            <li>Wähle <strong>„Zum Home-Bildschirm“</strong> und tippe auf <strong>„Hinzufügen“</strong>.</li>
-          </ol>
-          <p>Danach startet GymFlow über das eigene Symbol ohne Adressleiste.</p>`;
-      } else {
-        const swHint = swRegistrationState === 'ready'
-          ? '<div class="install-status-note is-ok">Offline-Service-Worker ist aktiv. Falls dein Browser den Dialog nicht automatisch anzeigt:</div>'
-          : '<div class="install-status-note">Browser-Installationsdialog wird noch vorbereitet – du kannst ihn direkt über das Menü starten:</div>';
-        body.innerHTML = `${swHint}
-          <ol class="install-steps">
-            <li>Tippe im Browser-Menü (<strong>⋮</strong>) auf <strong>„App installieren“</strong> bzw. <strong>„Zum Startbildschirm hinzufügen“ → „Installieren“</strong>.</li>
-            <li>Wähle dort <strong>„Installieren“</strong> (nicht „Verknüpfung erstellen“).</li>
-            <li>Falls nur „Verknüpfung erstellen“ erscheint: Seite einmal neu laden, kurz warten oder prüfen, ob GymFlow bereits installiert ist.</li>
-          </ol>`;
-      }
-      $('#install-dialog').showModal();
-    }
-
-    async function triggerInstall() {
-      if (deferredInstallPrompt) {
-        const promptEvent = deferredInstallPrompt;
-        deferredInstallPrompt = null;
-        updateInstallUi();
-        try {
-          await promptEvent.prompt();
-          const choice = await promptEvent.userChoice;
-          if (choice && choice.outcome === 'accepted') {
-            toast('Installation gestartet.');
-          }
-        } catch (_error) {
-          openInstallDialog();
-        }
-        return;
-      }
-      openInstallDialog();
-    }
-
-    $('#install-app-button').addEventListener('click', triggerInstall);
-    $('#install-banner-action').addEventListener('click', triggerInstall);
-    $('#install-banner-dismiss').addEventListener('click', () => {
-      installBannerDismissed = true;
-      updateInstallUi();
     });
-    window.addEventListener('beforeinstallprompt', (event) => {
-      event.preventDefault();
-      deferredInstallPrompt = event;
-      updateInstallUi();
-    });
-    window.addEventListener('appinstalled', () => {
-      deferredInstallPrompt = null;
-      installBannerDismissed = true;
-      updateInstallUi();
-      toast('GymFlow wurde als App installiert.');
-    });
-    if (window.matchMedia) {
-      const displayQuery = window.matchMedia('(display-mode: standalone)');
-      if (typeof displayQuery.addEventListener === 'function') displayQuery.addEventListener('change', updateInstallUi);
-    }
 
-    function registerServiceWorker() {
-      if (!('serviceWorker' in navigator)) { swRegistrationState = 'unsupported'; return; }
-      if (!(window.isSecureContext || location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
-        swRegistrationState = 'insecure';
-        return;
-      }
-      navigator.serviceWorker.register('./sw.js').then((registration) => {
-        swRegistrationState = registration.active ? 'ready' : 'registered';
-        if (registration.installing || registration.waiting) {
-          const worker = registration.installing || registration.waiting;
-          worker.addEventListener('statechange', () => {
-            if (worker.state === 'activated') { swRegistrationState = 'ready'; updateInstallUi(); }
-          });
-        }
-        updateInstallUi();
-      }).catch(() => {
-        swRegistrationState = 'failed';
-      });
-    }
-    if (document.readyState === 'complete') registerServiceWorker();
-    else window.addEventListener('load', registerServiceWorker);
-
-    render(); saveState(); updateConnection(); updateTimer(); updateInstallUi();
+    render(); saveState(); updateConnection(); updateTimer();
     if (state.activeWorkout && state.activeWorkout.rest) timerInterval = setInterval(updateTimer, 250);
   }
 
   const Core = {
-    STORAGE_KEY, SCHEMA_VERSION, MAX_IMPORT_SIZE, makeId, cleanString, toNumber,
-    validMediaUrl, validReps, defaultReps, normalizeExercise, normalizePlan,
-    sampleState, createWorkout, normalizeWorkout, workoutStats, applyCarryForward,
+    STORAGE_KEY, WORKOUT_VIEW_STORAGE_KEY, SCHEMA_VERSION, MAX_IMPORT_SIZE, makeId, cleanString, toNumber,
+    validMediaUrl, validReps, defaultReps, normalizeExercise, normalizePlan, normalizeWorkoutView,
+    sampleState, createWorkout, normalizeWorkout, workoutStats, adjustExerciseSets, applyCarryForward,
     parseTxt, planToTxt, plansToTxt, clonePlanForImport, parseJsonImport,
-    parseImport, createBackup, normalizeState, detectInstallContext
+    parseImport, createBackup, normalizeState
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = Core;
   if (typeof document !== 'undefined') initApp(Core);

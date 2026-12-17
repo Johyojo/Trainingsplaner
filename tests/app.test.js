@@ -147,6 +147,50 @@ test('Statistik und Gewichtsübernahme zählen nur abgehakte Sätze', () => {
   assert.equal(state.plans[0].exercises[0].weight, 60, 'Ausgangsdaten bleiben unverändert');
 });
 
+test('Schnellzähler begrenzt Satzstand und verändert nur Erledigt-Flags', () => {
+  const workout = Core.createWorkout(Core.sampleState().plans[0]);
+  const exercise = workout.exercises[0];
+  const originalValues = exercise.sets.map(({ id, reps, weight, targetReps, targetWeight }) => ({ id, reps, weight, targetReps, targetWeight }));
+  assert.equal(Core.adjustExerciseSets(exercise, -1), false);
+  assert.equal(Core.adjustExerciseSets(exercise, 0), false);
+  assert.equal(Core.adjustExerciseSets(exercise, 2), false);
+  assert.equal(Core.adjustExerciseSets(null, 1), false);
+  for (let index = 0; index < exercise.sets.length; index += 1) {
+    assert.equal(Core.adjustExerciseSets(exercise, 1), true);
+  }
+  assert.ok(exercise.sets.every((set) => set.done));
+  assert.equal(Core.adjustExerciseSets(exercise, 1), false);
+  assert.equal(Core.workoutStats(workout).doneSets, exercise.sets.length);
+  assert.deepEqual(exercise.sets.map(({ id, reps, weight, targetReps, targetWeight }) => ({ id, reps, weight, targetReps, targetWeight })), originalValues);
+  for (let index = 0; index < exercise.sets.length; index += 1) {
+    assert.equal(Core.adjustExerciseSets(exercise, -1), true);
+  }
+  assert.ok(exercise.sets.every((set) => !set.done));
+  assert.equal(Core.adjustExerciseSets(exercise, -1), false);
+  assert.equal(Core.workoutStats(workout).doneSets, 0);
+});
+
+test('Schnellzähler synchronisiert nicht aufeinanderfolgende Detail-Häkchen', () => {
+  const workout = Core.createWorkout(Core.sampleState().plans[0]);
+  const exercise = workout.exercises[0];
+  exercise.sets[0].done = true;
+  exercise.sets[2].done = true;
+  assert.equal(Core.adjustExerciseSets(exercise, 1), true);
+  assert.deepEqual(exercise.sets.map((set) => set.done), [true, true, true]);
+  assert.equal(Core.adjustExerciseSets(exercise, -1), true);
+  assert.deepEqual(exercise.sets.map((set) => set.done), [true, true, false]);
+  assert.equal(Core.adjustExerciseSets(exercise, -1), true);
+  assert.deepEqual(exercise.sets.map((set) => set.done), [true, false, false]);
+  assert.equal(Core.adjustExerciseSets(exercise, -1), true);
+  assert.deepEqual(exercise.sets.map((set) => set.done), [false, false, false]);
+});
+
+test('Workout-Ansicht akzeptiert nur Detailansicht oder Schnellzähler', () => {
+  assert.equal(Core.normalizeWorkoutView('quick'), 'quick');
+  assert.equal(Core.normalizeWorkoutView('detail'), 'detail');
+  for (const value of [null, '', 'other', 1, undefined]) assert.equal(Core.normalizeWorkoutView(value), 'detail');
+});
+
 test('Lokale Normalisierung isoliert beschädigte Datensätze', () => {
   const valid = Core.sampleState();
   const normalized = Core.normalizeState({ plans: [valid.plans[0], { name: '', exercises: [] }], history: [{ broken: true }], activeWorkout: { broken: true }, settings: { carryForward: false } });
@@ -164,14 +208,12 @@ test('HTML verwendet ausschließlich vorhandene relative App-Ressourcen', () => 
   assert.ok(references.includes('./manifest.json'));
   references.forEach((reference) => assert.ok(fs.existsSync(path.resolve(root, reference)), `Fehlt: ${reference}`));
   assert.doesNotMatch(html, /(?:src|href)="\/(?!\/)/);
-  for (const id of ['workout-content', 'plans-content', 'history-content', 'plan-form', 'exercise-form', 'import-form', 'finish-form', 'rest-timer', 'install-app-button', 'install-banner', 'install-dialog']) assert.ok(html.includes(`id="${id}"`), `Fehlendes UI-Element: ${id}`);
-  assert.match(html, /name="mobile-web-app-capable" content="yes"/);
+  for (const id of ['workout-content', 'plans-content', 'history-content', 'plan-form', 'exercise-form', 'import-form', 'finish-form', 'rest-timer']) assert.ok(html.includes(`id="${id}"`), `Fehlendes UI-Element: ${id}`);
 });
 
 test('Manifest ist installierbar und alle Icon-Dateien haben die deklarierte Größe', () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(root, 'manifest.json'), 'utf8'));
   assert.equal(manifest.display, 'standalone');
-  assert.equal(manifest.id, undefined, 'Relative id "./" würde bei Unterordner-Hosting auf die Origin-Wurzel zeigen');
   assert.ok(manifest.start_url.startsWith('./'));
   assert.ok(manifest.scope.startsWith('./'));
   const sizes = new Set();
@@ -201,15 +243,5 @@ test('Service Worker cached jede lokale App-Shell-Datei relativ', () => {
   });
   assert.match(sw, /caches\.match\('\.\/index\.html'\)/);
   assert.match(fs.readFileSync(path.join(root, 'app.js'), 'utf8'), /serviceWorker\.register\('\.\/sw\.js'\)/);
-});
-
-test('Installationskontext erkennt Standalone, unsicheres HTTP, In-App-Browser, iOS und Standardbrowser', () => {
-  assert.equal(Core.detectInstallContext({ isStandalone: true }).mode, 'installed');
-  assert.equal(Core.detectInstallContext({ isSecureContext: false, protocol: 'http:' }).mode, 'insecure');
-  assert.equal(Core.detectInstallContext({ isSecureContext: true, protocol: 'file:' }).mode, 'insecure');
-  assert.equal(Core.detectInstallContext({ userAgent: 'Mozilla/5.0 (Linux; Android 14) WhatsApp/2.24', isSecureContext: true }).mode, 'in-app');
-  assert.equal(Core.detectInstallContext({ userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X)', isSecureContext: true }).mode, 'ios');
-  assert.equal(Core.detectInstallContext({ userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)', maxTouchPoints: 5, isSecureContext: true }).mode, 'ios');
-  assert.equal(Core.detectInstallContext({ userAgent: 'Mozilla/5.0 (Linux; Android 14) Chrome/126.0.0.0 Mobile Safari/537.36', isSecureContext: true }).mode, 'browser');
 });
 

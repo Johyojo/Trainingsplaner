@@ -8,6 +8,7 @@ Moderne, mobile-first Gym- und Trainingsplan-PWA mit reinem HTML, CSS und Vanill
 - Übungen mit Sätzen, Ziel-Reps, optionalem Gewicht, Notiz und Bild-/GIF-Link
 - Übungen bearbeiten, sortieren und löschen; Live-Medienvorschau mit Ladefehler-Hinweis
 - Workouts mit Satz-Steppern, Ist-Reps, Gewichten, Fortschritt und abhakbaren Sätzen
+- Umschaltbare Detailansicht und kompakter Schnellzähler mit großen Satz-Buttons; die zuletzt gewählte Ansicht bleibt nach dem Neuladen erhalten
 - Pausen-Timer mit 60/90/120 Sekunden und +30 Sekunden; direkt an erledigten Sätzen verfügbar
 - Automatische Speicherung des laufenden Workouts in `localStorage`
 - Abschlussdialog mit optionaler Übernahme der letzten erledigten Werte als neue Standards
@@ -119,9 +120,10 @@ Die Tests prüfen Validierung, Parser, Import-/Export-Roundtrips, Workout-Snapsh
 1. App über HTTPS laden und in den Entwicklertools prüfen, ob Manifest und Service Worker fehlerfrei registriert sind.
 2. Einmal neu laden, anschließend den Browser/das Gerät offline schalten und die App erneut öffnen.
 3. Beispielworkout starten, Werte ändern, Seite neu laden und kontrollieren, ob Satzwerte/Häkchen erhalten bleiben.
-4. Workout abschließen, Historie und optionale Standardwertübernahme prüfen.
-5. TXT und JSON exportieren und erneut importieren.
-6. Auf iOS und Android Installation sowie Standalone-Darstellung testen.
+4. Zwischen Detailansicht und Schnellzähler wechseln, Sätze mit `+`/`−` ändern und prüfen, ob Häkchen und Fortschritt in beiden Ansichten sowie die gewählte Ansicht nach einem Neuladen erhalten bleiben.
+5. Workout abschließen, Historie und optionale Standardwertübernahme prüfen.
+6. TXT und JSON exportieren und erneut importieren.
+7. Auf iOS und Android Installation sowie Standalone-Darstellung testen.
 
 ## Dateien
 
